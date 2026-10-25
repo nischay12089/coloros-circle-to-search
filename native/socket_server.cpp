@@ -16,7 +16,7 @@
 bool trigger_contextual_search();
 namespace {
 constexpr char kSocket[] = "cts_redirect";
-constexpr char kPackage[] = "com.coloros.colordirectservice";
+constexpr char kPackage[] = "com.android.systemui";
 uid_t permitted_uid = static_cast<uid_t>(-1);
 auto last_trigger = std::chrono::steady_clock::time_point::min();
 bool exact_process(pid_t pid) {

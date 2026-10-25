@@ -10,7 +10,10 @@ foreach ($Required in @('bin\cts-daemon','bin\cts-launcher','bin\AndKittyInjecto
 }
 New-Item -ItemType Directory $OutputDirectory -Force | Out-Null
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$ZipPath = Join-Path $OutputDirectory 'coloros-cts-redirect-0.1.0.zip'
+$VersionLine = Get-Content (Join-Path $Module 'module.prop') | Where-Object { $_ -match '^version=' }
+$Version = $VersionLine.Substring(8)
+if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid module version' }
+$ZipPath = Join-Path $OutputDirectory "coloros-cts-redirect-$Version.zip"
 $Stream = [IO.File]::Open($ZipPath, [IO.FileMode]::Create)
 $Zip = [IO.Compression.ZipArchive]::new($Stream, [IO.Compression.ZipArchiveMode]::Create)
 try {

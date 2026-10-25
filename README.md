@@ -1,59 +1,53 @@
-# ColorOS Circle to Search runtime redirect
+# ColorOS Circle to Search — without Breeno Touch
 
-Redirect the Breeno Touch navigation-handle long press to
-`com.google.android.googlequicksearchbox` / Google Circle to Search on the
-verified China ColorOS 16 firmware. SystemUI and launcher APKs are not modified.
+Version 0.2.0 preserves the system-navigation long-press option with
+`com.coloros.colordirectservice` **uninstalled**, and routes the gesture to
+`com.google.android.googlequicksearchbox` / Google Circle to Search.
 
-The implementation is native C++: a JNI/ART hook in ColorDirectService, a native
-watcher and Binder dispatcher in the enforcing `cts_redirect` SELinux domain,
-and an explicit `.rc` service contract. No LSPosed or Zygisk installation is
-required. The small Java file declares the callback and backup fields; its
-behavior is implemented through `RegisterNatives` in C++.
+SystemUI, Settings and launcher APKs are not patched or replaced. A native C++
+JNI/ART library hooks the running Settings and SystemUI processes. A C++ daemon
+in the enforcing `cts_redirect` SELinux domain watches those two allowlisted
+processes and dispatches the protected contextual-search Binder request.
+No LSPosed or Zygisk is required.
 
-## Verified device and scope
+## Verified scope
 
-| Item | Verified value |
-| --- | --- |
-| Device | OPPO PHY110 / onyx, arm64 |
-| Firmware | `PHY110_16.0.10.500(CN01)`, Android 16 / API 36 |
-| Root | KernelSU Next 1.0.5 |
-| SELinux | Enforcing |
-| OEM app | `com.coloros.colordirectservice`, 16.8.8 / 160808 |
-| Destination | `com.google.android.googlequicksearchbox` |
+OPPO PHY110 / onyx, `PHY110_16.0.10.500(CN01)`, Android 16 API 36, arm64,
+KernelSU Next 1.0.5, SELinux Enforcing. The installer rejects other firmware.
+The Google app must be installed and set up. On this firmware the existing
+contextual-search service already targets Google.
 
-This is firmware-specific code. Recheck the hook class, intent fields, app
-domain, cgroup layout and contextual-search Binder ABI before using another
-firmware. In this firmware, `startContextualSearch(int)` is transaction **2**;
-transaction 1 is a different, synchronous method. The navigation-handle
-entrypoint argument is **1**. A successful one-way Binder send alone does not
-prove that Google displayed an overlay; device verification includes the UI.
+This code depends on the verified OEM classes and Binder ABI. Recheck these
+before porting: this firmware uses transaction **2** for
+`startContextualSearch(int)`, with navigation-handle entrypoint **1**. A one-way
+Binder send alone does not prove that the overlay appeared.
 
-## Runtime path
+## How the app-free version works
 
-1. SystemUI binds the original OEM service for a navigation-handle long press.
-2. The daemon discovers only the target UID's `pid_*` cgroups, verifies the exact
-   process name and start time, and injects `libcts_hook.so` using a target-created
-   memfd. It retries at most twice per process lifetime.
-3. The library loads the app's existing class loader and installs LSPlant hooks
-   on `InvokeEntranceService$onBind$3.preload()` and `.start()`.
-4. Only the verified SystemUI action, origin and `full_screen_ocr` intent with
-   `StartUpType` 0, 1 or 2 is intercepted. Other intents invoke the original method.
-5. Preload checks dispatcher readiness without launching UI. The completed
-   gesture sends one authenticated local request. The root daemon calls the
-   existing contextual-search service, which launches the configured Google app.
+- Settings normally hides the toggle when the OEM package metadata is missing.
+  The hook makes only `NavBarUtil.isSupportOcrMate(Context)` return true; its
+  other region and taskbar checks remain intact.
+- SystemUI's corresponding metadata getter and cached support flags are enabled
+  in memory. Its existing gesture recognition still respects the navigation
+  toggle, cancellation and haptics.
+- `OplusOcrScreenServiceHandler.onPreLongPress()` no longer binds Breeno.
+  `onLongPressed()` retains the original haptics/flags, then requests Google.
+  The OEM `handleLongPressAction()` service path is suppressed.
+- The abstract UNIX socket authenticates the actual SystemUI UID and exact
+  process name using `SO_PEERCRED`. It accepts fixed commands only.
+- The watcher discovers SystemUI through its UID cgroup and Settings through
+  its exact package memory cgroup. Shared UID 1000 services are not scanned.
+  It verifies UID, SELinux domain, exact process name and start time before
+  attaching, with at most two injection attempts per process lifetime.
 
-The abstract UNIX socket has no filesystem entry. The server checks
-`SO_PEERCRED`, the exact package UID and the peer's process name. It accepts only
-fixed readiness/search requests, with no arbitrary intents, paths or commands.
-The hook remains in the app's normal domain; only the watcher/dispatcher runs in
-`u:r:cts_redirect:s0`. SELinux stays enforcing.
+The original ColorOS toggle text may still say “Breeno Touch”; its action opens
+Google. The OEM app is not required, reinstalled or bundled. This does not
+implement unrelated Breeno features or its two-finger touch gesture.
 
-## Build
+## Build and install
 
-Use PowerShell 7, Git, JDK 17 or newer, Android SDK build-tools 36.1.0,
-NDK 29.0.14206865, CMake 3.28 or newer, and Ninja. No tool is downloaded into a
-system directory by the build. Dependency source commits and the Dobby AAR
-checksum are pinned in `dependencies.json`.
+Use PowerShell 7, Git, JDK 17+, Android SDK build-tools 36.1.0,
+NDK 29.0.14206865, CMake 3.28+, and Ninja. Dependencies and checksums are pinned.
 
 ```powershell
 pwsh -File tools/build.ps1 -SdkRoot C:\path\to\Android\Sdk `
@@ -62,52 +56,44 @@ pwsh -File tools/build.ps1 -SdkRoot C:\path\to\Android\Sdk `
 pwsh -File tools/package.ps1
 ```
 
-The build stages stripped arm64 binaries under `module/bin` and `module/lib`.
-Unstripped outputs remain under the ignored build directory. Packaging creates
-`dist/coloros-cts-redirect-0.1.0.zip` and its SHA-256 file. The repository does not
-contain OEM APKs, Google APKs, firmware, device screenshots or personal logs.
+Install `dist/coloros-cts-redirect-0.2.0.zip` in KernelSU and reboot. Enable the
+existing “Touch and hold the gesture guide bar” toggle under System navigation,
+then hold the bottom gesture bar. Reopen the navigation page if it was already
+open before runtime attachment.
 
-## Install and use
+The repository and ZIP contain no OEM/Google APKs, firmware, screenshots or
+personal device logs. The installer does not uninstall apps, change the default
+assistant, alter Google feature flags or spoof a device model.
 
-Install the built ZIP through KernelSU and reboot. The module requires the
-original OEM package to exist, an enabled bottom-bar recognition gesture, a
-working Google app and Google selected as the default assistant. On the verified
-firmware, `config_defaultContextualSearchPackageName` already points to Google.
-The installer does not change regional eligibility flags or spoof a device model.
+## RC and SELinux
 
-Hold the bottom gesture bar: Google Circle to Search should appear instead of
-the Breeno recognition UI. This module does not rename an installed package or
-replace every Breeno feature. Sidebar, translation and unrelated OEM invocations
-retain their existing behavior.
+The current KernelSU Next 1.0.5 path uses the native `cts-launcher` to consume
+`cts.rc`, select `u:r:cts_redirect:s0`, and execute the daemon. This limited
+launcher is not Android PID 1. The application hooks retain their normal app
+SELinux domains. Global SELinux remains Enforcing.
 
-The ordinary KernelSU path uses `cts-launcher` to consume `cts.rc`, select the
-custom exec domain, and launch the daemon. This launcher implements only the
-shipped service contract. It is **not** Android PID 1 and does not pretend that a
-late-mounted RC file is automatically imported by stock init.
+The separate [early-boot variant](early-boot/README.md) contains genuine PID 1
+RC provisioning instructions. It is prepared but not installed or tested;
+no boot image is flashed. Do not enable both launch paths.
 
-The separate [early-boot instructions](early-boot/README.md) and genuine init RC
-prepare the requested PID 1 option. That option needs a compatible early RC
-injection mechanism. KernelSU Next 1.0.5 does not provide it. No boot image is
-flashed or changed by this module, and the PID 1 variant has not been device-tested.
-
-## Verify and remove
+## Check and remove
 
 ```sh
 su -c 'getenforce; ps -AZ | grep cts-daemon'
 su -c 'tail -n 40 /data/adb/modules/coloros_cts_redirect/state/daemon.log'
 logcat -d -s CTSRedirect
+pm path com.coloros.colordirectservice
 ```
 
-Look for `hook-ready`, `matched navigation preload suppressed`, a contextual
-search dispatch with status 0, and `matched navigation start redirected`.
-`library-loaded` alone is not hook readiness. A cold first gesture can precede
-attachment; wait for `hook-ready` and retry if necessary.
+The last command should print no package path when Breeno is uninstalled.
+Look for `hook-ready com.android.settings`, `hook-ready com.android.systemui`,
+and the Google contextual-search dispatch. `library-loaded` alone is not proof
+of hook readiness or UI rendering.
 
-Disable or remove the module in KernelSU and reboot. Existing in-process hooks
-are deliberately not unloaded from live ART; they disappear when the OEM app
-exits. A missing dispatcher makes the start hook retain the OEM behavior.
-The default assistant and recognition-gesture settings are not changed by the
-module installer or uninstaller.
+Disable/remove the module in KernelSU and reboot. Live ART hooks are deliberately
+not unloaded; the reboot clears them. With no OEM app or module, ColorOS will
+hide its original navigation option again. No system APK needs restoration.
 
-See [VALIDATION.md](VALIDATION.md) for the device validation record and
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for component licenses.
+See [VALIDATION.md](VALIDATION.md), [LICENSE](LICENSE), and
+[third-party notices](THIRD_PARTY_NOTICES.md). The earlier v0.1.0 release required
+Breeno and is superseded by v0.2.0.

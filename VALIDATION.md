@@ -1,42 +1,31 @@
-# Device validation
+# Validation — v0.2.0
 
-Tested on 25 October 2026, PHY110_16.0.10.500(CN01), Android 16 / API 36,
-KernelSU Next 1.0.5, with SELinux **Enforcing**.
+Verified on 25 October 2026, OPPO PHY110_16.0.10.500(CN01), Android 16 API36,
+KernelSU Next 1.0.5, with SELinux Enforcing.
 
-- Built all native components with NDK 29, CMake/Ninja and pinned dependencies.
-  The complete `tools/build.ps1` build also passed.
-- The watcher ran as root in `u:r:cts_redirect:s0` and injected the library
-  while remaining in that domain. Its successful automatic reinjection took
-  approximately 67 ms on the measured app restart.
-- The app remained in its existing `untrusted_app` domain. Logcat confirmed
-  both JNI/ART hooks and `hook-ready`.
-- A real bottom-bar long press matched the verified intent, suppressed OEM
-  preload and dispatched contextual search to Google. The Circle to Search
-  overlay and bottom-bar onboarding were visually verified on the phone.
-- Repeated real gestures produced the expected Google overlay. Automatic
-  reinjection and successful redirection were verified after reopening the OEM
-  app with a new PID. An intentionally force-stopped OEM app must first be
-  reopened; the module does not override Android's stopped-package semantics.
-- SystemUI SHA-256 remained identical to the APK pulled before development:
-  `084cfa61bf9bbaac0bbf8bf88c182c46c06169eb9b62f628f0bab54cac2f9c6b`.
-  Neither SystemUI nor launcher APKs are written or replaced by this project.
-- The original OEM APK had been removed from the phone between sessions. Its
-  exact, unmodified previously pulled APK was reinstalled with the user's
-  approval of the phone's installation prompt. The recognition gesture was
-  enabled for testing. No proprietary APK is included in the repository or ZIP.
+- The complete pinned-dependency PowerShell build passed for all C++ binaries.
+- The native watcher entered `u:r:cts_redirect:s0` and injected the running
+  SystemUI (`platform_app`) and main Settings (`system_app`) processes.
+- Logcat confirmed the Settings metadata hook, SystemUI metadata getter hook,
+  and all three navigation handler hooks, with both process readiness markers.
+- Breeno Touch was uninstalled: `pm path com.coloros.colordirectservice` printed
+  no package path. No replacement package was installed under that name.
+- The actual System navigation page still displayed the enabled touch-and-hold
+  toggle. The UI hierarchy recorded the original ColorOS toggle label.
+- A real bottom-bar long press dispatched contextual search from SystemUI to
+  Google, with SELinux Enforcing.
+- The packaged 0.2.0 module was installed through KernelSU and the phone was
+  rebooted with Breeno absent. The daemon started automatically in its custom
+  domain and injected both allowlisted processes. KernelSU reported 0.2.0
+  enabled with no pending update. The actual Settings UI hierarchy again
+  contained the navigation toggle. The user explicitly confirmed that Google
+  Circle to Search opens and stays open after the reboot.
 
-The early-boot PID 1 variant is prepared and documented separately; it has not
-been installed or tested. Current KernelSU Next 1.0.5 uses the native RC launcher.
-The final ZIP was installed through KernelSU's module installer and the phone
-was rebooted. KernelSU reported version 0.1.0 enabled with no pending update.
-The daemon started automatically in `cts_redirect`, resolved the reinstalled
-OEM app's UID, and injected the library (approximately 164 ms in the observed
-post-boot injection). Real navigation long presses again displayed the Google
-Circle to Search overlay with SELinux Enforcing. No desktop-side launch or
-policy patch was needed after reboot.
+SystemUI APK SHA256 before development:
+`084cfa61bf9bbaac0bbf8bf88c182c46c06169eb9b62f628f0bab54cac2f9c6b`.
+Neither Settings, SystemUI nor launcher APKs are written by the implementation.
 
-KernelSU Next 1.0.5 does not resolve the `self` alias in these live policy rules;
-explicit domain names are used. Its policy parser accepting a rule is not proof
-that the kernel applied it. Runtime enforcing behavior was checked independently.
-The watcher enumerates only the target UID's cgroup v2 PID directories, avoiding
-the audit traffic caused by scanning unrelated `/proc` tasks.
+The genuine PID 1 RC variant remains prepared but untested. The installed
+variant uses KernelSU's boot script and the explicit native RC launcher.
+The original v0.1.0 validation remains available in its Git tag and release;
+its requirement to keep the OEM app installed does not apply to v0.2.0.

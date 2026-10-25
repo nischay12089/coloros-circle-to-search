@@ -6,6 +6,7 @@
 #include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -18,6 +19,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <vector>
 
 // Implemented by socket_server.cpp. The server authenticates the exact target
 // UID with SO_PEERCRED before invoking the fixed contextual-search Binder call.
@@ -26,7 +28,8 @@ void serve_once(int listener);
 
 namespace {
 constexpr char kModule[] = "/data/adb/modules/coloros_cts_redirect";
-constexpr char kPackage[] = "com.coloros.colordirectservice";
+constexpr char kPackage[] = "com.android.systemui";
+constexpr char kSettings[] = "com.android.settings";
 constexpr char kContext[] = "u:r:cts_redirect:s0";
 constexpr char kMemfdName[] = "cts_redirect_hook";
 volatile sig_atomic_t running = 1;
@@ -64,13 +67,17 @@ std::string startTime(pid_t pid) {
     for (int i = 3; i <= 22; ++i) if (!(fields >> field)) return {};
     return field;
 }
-bool isTarget(pid_t pid, uid_t uid, const std::string& birth = {}) {
+bool isTarget(pid_t pid, uid_t uid, const std::string& package = kPackage, const std::string& birth = {}) {
     const std::string proc = "/proc/" + std::to_string(pid);
     struct stat st {};
     if (stat(proc.c_str(), &st) != 0 || st.st_uid != uid) return false;
+    char context[256] {};
+    const ssize_t size = getxattr(proc.c_str(), "security.selinux", context, sizeof(context) - 1);
+    const char* expected = package == kSettings ? ":system_app:" : ":platform_app:";
+    if (size < 0 || std::string(context).find(expected) == std::string::npos) return false;
     std::string cmdline = read(proc + "/cmdline", 512);
     cmdline.resize(cmdline.find('\0') == std::string::npos ? cmdline.size() : cmdline.find('\0'));
-    return cmdline == kPackage && (birth.empty() || startTime(pid) == birth);
+    return cmdline == package && (birth.empty() || startTime(pid) == birth);
 }
 bool mapped(pid_t pid) {
     const std::string maps = read("/proc/" + std::to_string(pid) + "/maps", 8 * 1024 * 1024);
@@ -81,16 +88,16 @@ void status(const std::string& base, pid_t pid, const std::string& state) {
     std::ofstream output(base + "/state/last-injection", std::ios::trunc);
     output << "pid=" << pid << "\nstate=" << state << "\n";
 }
-int inject(const std::string& base, pid_t pid, uid_t uid, const std::string& birth) {
+int inject(const std::string& base, pid_t pid, uid_t uid, const std::string& package, const std::string& birth) {
     const std::string injector = base + "/bin/AndKittyInjector";
     const std::string library = base + "/lib/libcts_hook.so";
-    if (!trusted(injector) || !trusted(library) || !isTarget(pid, uid, birth)) return 2;
+    if (!trusted(injector) || !trusted(library) || !isTarget(pid, uid, package, birth)) return 2;
     const pid_t child = fork();
     if (child < 0) return 2;
     if (child == 0) {
         prctl(PR_SET_PDEATHSIG, SIGKILL);
         const std::string number = std::to_string(pid);
-        if (!isTarget(pid, uid, birth)) _exit(2);
+        if (!isTarget(pid, uid, package, birth)) _exit(2);
         execl(injector.c_str(), injector.c_str(), "--pid", number.c_str(),
               "--libs", library.c_str(), "--memfd", "--memfd-name", kMemfdName,
               "--timeout", "5000", static_cast<char*>(nullptr));
@@ -148,6 +155,9 @@ int main(int argc, char** argv) {
         log("invalid primary-user target UID"); return 2;
     }
     const uid_t targetUid = static_cast<uid_t>(parsedUid);
+    if (!trusted(base + "/state/settings-uid")) { log("missing trusted settings UID"); return 2; }
+    const auto settingsUid = static_cast<uid_t>(std::strtoul(read(base + "/state/settings-uid", 32).c_str(), nullptr, 10));
+    if (settingsUid != 1000) { log("unverified Settings UID"); return 2; }
     const int lock = open((base + "/state/daemon.lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (lock < 0 || flock(lock, LOCK_EX | LOCK_NB) != 0) { log("another daemon is running or lock denied"); return 2; }
     ftruncate(lock, 0);
@@ -160,19 +170,35 @@ int main(int argc, char** argv) {
     log("ready context=" + context + " target=" + kPackage + " uid=" + std::to_string(targetUid));
     std::map<pid_t, Attempt> attempts;
     do {
+      for (const auto& package : {std::string(kPackage), std::string(kSettings)}) {
+        const uid_t uid = package == kPackage ? targetUid : settingsUid;
         // ColorOS 16 uses cgroup v2 with per-UID pid_* children. Enumerate only
         // that UID, avoiding /proc scans and access checks on unrelated tasks.
-        const std::string uidGroup = "/sys/fs/cgroup/apps/uid_" + std::to_string(targetUid);
-        DIR* directory = opendir(uidGroup.c_str());
-        while (running && directory) {
-            const dirent* entry = readdir(directory);
-            if (!entry) break;
-            const std::string groupName(entry->d_name);
-            if (!groupName.starts_with("pid_")) continue;
-            const std::string name = groupName.substr(4);
-            if (name.empty() || !std::all_of(name.begin(), name.end(), [](unsigned char c) { return std::isdigit(c); })) continue;
-            const pid_t pid = static_cast<pid_t>(std::strtol(name.c_str(), nullptr, 10));
-            if (!isTarget(pid, targetUid)) continue;
+        const std::string uidGroup = std::string("/sys/fs/cgroup/") + (package == kSettings ? "system" : "apps") + "/uid_" + std::to_string(uid);
+        std::vector<pid_t> candidates;
+        if (package == kSettings) {
+            // UID 1000 is shared with unrelated services. The memory controller
+            // provides an exact package cgroup, so never scan the shared UID.
+            std::ifstream members("/dev/memcg/apps/com.android.settings/cgroup.procs");
+            pid_t member;
+            while (members >> member) if (member > 0) candidates.push_back(member);
+        } else {
+            DIR* directory = opendir(uidGroup.c_str());
+            while (directory) {
+                const dirent* entry = readdir(directory);
+                if (!entry) break;
+                const std::string groupName(entry->d_name);
+                if (!groupName.starts_with("pid_")) continue;
+                const std::string name = groupName.substr(4);
+                if (name.empty() || !std::all_of(name.begin(), name.end(), [](unsigned char c) { return std::isdigit(c); })) continue;
+                candidates.push_back(static_cast<pid_t>(std::strtol(name.c_str(), nullptr, 10)));
+            }
+            if (directory) closedir(directory);
+        }
+        for (const pid_t pid : candidates) {
+            if (!running) break;
+            const std::string name = std::to_string(pid);
+            if (!isTarget(pid, uid, package)) continue;
             const std::string birth = startTime(pid);
             if (birth.empty()) continue;
             Attempt& attempt = attempts[pid];
@@ -184,16 +210,16 @@ int main(int argc, char** argv) {
                 continue;
             }
             ++attempt.tries;
-            log("injecting pid=" + name + " attempt=" + std::to_string(attempt.tries));
-            const int result = inject(base, pid, targetUid, birth);
-            const bool loaded = result == 0 && isTarget(pid, targetUid, birth) && mapped(pid);
+            log("injecting package=" + package + " pid=" + name + " attempt=" + std::to_string(attempt.tries));
+            const int result = inject(base, pid, uid, package, birth);
+            const bool loaded = result == 0 && isTarget(pid, uid, package, birth) && mapped(pid);
             attempt.done = loaded;
             attempt.next = std::chrono::steady_clock::now() + std::chrono::seconds(15);
             const std::string state = loaded ? "library-loaded" : "failed-exit-" + std::to_string(result);
             log(state + " pid=" + name + "; Java hook readiness is reported by CTSRedirect logcat");
             status(base, pid, state);
         }
-        if (directory) closedir(directory);
+      }
         for (auto it = attempts.begin(); it != attempts.end();) {
             if (startTime(it->first) != it->second.birth) it = attempts.erase(it); else ++it;
         }

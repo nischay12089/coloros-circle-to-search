@@ -2,7 +2,6 @@
 #include <android/log.h>
 #include <dobby.h>
 #include <lsplant.hpp>
-#include <poll.h>
 #include <pthread.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -10,7 +9,9 @@
 #include <chrono>
 #include <cstring>
 #include <cstddef>
+#include <fstream>
 #include <mutex>
+#include <string>
 #include <thread>
 #include "art_symbols.hpp"
 #include "callback_dex.hpp"
@@ -19,97 +20,63 @@ namespace {
 JavaVM* vm = nullptr;
 std::mutex install_mutex;
 jclass callback_class = nullptr;
-jfieldID backup_field = nullptr, kind_field = nullptr, intent_field = nullptr;
+jfieldID backup_field = nullptr, kind_field = nullptr;
 ArtSymbols art;
-constexpr char kBinder[] = "com.coloros.colordirectservice.InvokeEntranceService$onBind$3";
+constexpr char kHandler[] = "com.oplus.systemui.navigationbar.ocrscreen.OplusOcrScreenServiceHandler";
 void log(int level, const char* text) { __android_log_write(level, "CTSRedirect", text); }
 bool failed(JNIEnv* env, const char* operation) {
     if (!env->ExceptionCheck()) return false;
     __android_log_print(ANDROID_LOG_ERROR, "CTSRedirect", "JNI failure: %s", operation);
-    env->ExceptionDescribe();
-    env->ExceptionClear();
-    return true;
+    env->ExceptionDescribe(); env->ExceptionClear(); return true;
 }
-bool equal(JNIEnv* env, jstring value, const char* expected) {
-    if (!value) return false;
-    const char* chars = env->GetStringUTFChars(value, nullptr);
-    if (!chars) { failed(env, "string chars"); return false; }
-    const bool result = std::strcmp(chars, expected) == 0;
-    env->ReleaseStringUTFChars(value, chars);
-    return result;
-}
-bool matches(JNIEnv* env, jobject receiver) {
-    jobject intent = env->GetObjectField(receiver, intent_field);
-    if (failed(env, "captured intent") || !intent) return false;
-    jclass type = env->FindClass("android/content/Intent");
-    jmethodID action_id = env->GetMethodID(type, "getAction", "()Ljava/lang/String;");
-    jmethodID string_id = env->GetMethodID(type, "getStringExtra", "(Ljava/lang/String;)Ljava/lang/String;");
-    jmethodID int_id = env->GetMethodID(type, "getIntExtra", "(Ljava/lang/String;I)I");
-    if (failed(env, "Intent API")) return false;
-    auto action = static_cast<jstring>(env->CallObjectMethod(intent, action_id));
-    if (failed(env, "intent action") || !equal(env, action, "com.coloros.directui.InvokeEntranceService")) return false;
-    auto extra = [&](const char* name) { return static_cast<jstring>(env->CallObjectMethod(intent, string_id, env->NewStringUTF(name))); };
-    if (!equal(env, extra("triggered_app"), "com.android.systemui") ||
-        !equal(env, extra("extra_entrance_function"), "full_screen_ocr")) {
-        failed(env, "intent extras"); return false;
-    }
-    const jint mode = env->CallIntMethod(intent, int_id, env->NewStringUTF("StartUpType"), -1);
-    return !failed(env, "StartUpType") && mode >= 0 && mode <= 2;
-}
-bool request(char command) {
-    const int socket_fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    if (socket_fd < 0) return false;
+bool request_search() {
+    const int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return false;
     timeval timeout {0, 500000};
-    setsockopt(socket_fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-    setsockopt(socket_fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
-    sockaddr_un address {};
-    address.sun_family = AF_UNIX;
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+    sockaddr_un address {}; address.sun_family = AF_UNIX;
     constexpr char name[] = "cts_redirect";
     std::memcpy(address.sun_path + 1, name, sizeof(name) - 1);
-    const socklen_t length = offsetof(sockaddr_un, sun_path) + sizeof(name);
     char response = 0;
-    const bool result = connect(socket_fd, reinterpret_cast<sockaddr*>(&address), length) == 0 &&
-        send(socket_fd, &command, 1, MSG_NOSIGNAL) == 1 && recv(socket_fd, &response, 1, 0) == 1 && response == '1';
-    close(socket_fd);
+    const bool ok = connect(fd, reinterpret_cast<sockaddr*>(&address), offsetof(sockaddr_un, sun_path) + sizeof(name)) == 0 &&
+        send(fd, "C", 1, MSG_NOSIGNAL) == 1 && recv(fd, &response, 1, 0) == 1 && response == '1';
+    close(fd); return ok;
+}
+jobject original(JNIEnv* env, jobject backup, jobjectArray args) {
+    // Only the instance void/no-argument gesture methods use the backup path.
+    jobject receiver = env->GetObjectArrayElement(args, 0);
+    jclass method_class = env->FindClass("java/lang/reflect/Method");
+    jmethodID invoke = env->GetMethodID(method_class, "invoke", "(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;");
+    jobjectArray empty = env->NewObjectArray(0, env->FindClass("java/lang/Object"), nullptr);
+    jobject result = env->CallObjectMethod(backup, invoke, receiver, empty);
+    if (env->ExceptionCheck()) {
+        jthrowable error = env->ExceptionOccurred(); env->ExceptionClear();
+        jclass wrapper = env->FindClass("java/lang/reflect/InvocationTargetException");
+        if (env->IsInstanceOf(error, wrapper)) {
+            jmethodID cause_id = env->GetMethodID(wrapper, "getCause", "()Ljava/lang/Throwable;");
+            auto cause = static_cast<jthrowable>(env->CallObjectMethod(error, cause_id));
+            if (cause) error = cause;
+        }
+        env->Throw(error);
+    }
     return result;
 }
 jobject dispatch(JNIEnv* env, jobject callback, jobjectArray args) {
-    env->PushLocalFrame(32);
-    jobject backup;
-    jint kind;
-    {
-        std::lock_guard guard(install_mutex);
-        backup = env->GetObjectField(callback, backup_field);
-        kind = env->GetIntField(callback, kind_field);
+    if (env->PushLocalFrame(32) != JNI_OK) return nullptr;
+    jobject backup; jint kind;
+    { std::lock_guard guard(install_mutex); backup = env->GetObjectField(callback, backup_field); kind = env->GetIntField(callback, kind_field); }
+    if (kind == 1) {
+        // Metadata availability only: keep all other Settings region/taskbar gates.
+        jclass boolean_class = env->FindClass("java/lang/Boolean");
+        jmethodID value_of = env->GetStaticMethodID(boolean_class, "valueOf", "(Z)Ljava/lang/Boolean;");
+        return env->PopLocalFrame(env->CallStaticObjectMethod(boolean_class, value_of, JNI_TRUE));
     }
-    jobject receiver = env->GetObjectArrayElement(args, 0);
-    if (matches(env, receiver)) {
-        if (kind == 1 && request('P')) {
-            log(ANDROID_LOG_INFO, "matched navigation preload suppressed");
-            env->PopLocalFrame(nullptr); return nullptr;
-        }
-        if (kind == 0 && request('C')) {
-            log(ANDROID_LOG_INFO, "matched navigation start redirected to Google contextual search");
-            env->PopLocalFrame(nullptr); return nullptr;
-        }
-        log(ANDROID_LOG_ERROR, "redirect unavailable; retaining OEM start behavior");
-    }
-    jclass method_class = env->FindClass("java/lang/reflect/Method");
-    jmethodID invoke = env->GetMethodID(method_class, "invoke", "(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;");
-    jclass object_class = env->FindClass("java/lang/Object");
-    jobjectArray empty = env->NewObjectArray(0, object_class, nullptr);
-    jobject result = env->CallObjectMethod(backup, invoke, receiver, empty);
-    // Preserve the original exception rather than exposing reflection's wrapper.
-    if (env->ExceptionCheck()) {
-        jthrowable wrapped = env->ExceptionOccurred();
-        env->ExceptionClear();
-        jclass wrapper = env->FindClass("java/lang/reflect/InvocationTargetException");
-        if (env->IsInstanceOf(wrapped, wrapper)) {
-            jmethodID cause_id = env->GetMethodID(wrapper, "getCause", "()Ljava/lang/Throwable;");
-            auto cause = static_cast<jthrowable>(env->CallObjectMethod(wrapped, cause_id));
-            if (cause) wrapped = cause;
-        }
-        env->Throw(wrapped);
+    if (kind == 2 || kind == 4) { env->PopLocalFrame(nullptr); return nullptr; }
+    jobject result = original(env, backup, args); // preserve haptics and gesture flags
+    if (!env->ExceptionCheck() && kind == 3) {
+        log(request_search() ? ANDROID_LOG_INFO : ANDROID_LOG_ERROR,
+            "SystemUI navigation long press: Google contextual-search request completed");
     }
     return env->PopLocalFrame(result);
 }
@@ -130,28 +97,37 @@ jclass load(JNIEnv* env, jobject loader, const char* name) {
     auto result = static_cast<jclass>(env->CallObjectMethod(loader, method, env->NewStringUTF(name)));
     return failed(env, name) ? nullptr : result;
 }
+bool hook(JNIEnv* env, jobject loader, const char* class_name, const char* name, const char* signature, bool is_static, int kind) {
+    jclass target = load(env, loader, class_name); if (!target) return false;
+    jmethodID id = is_static ? env->GetStaticMethodID(target, name, signature) : env->GetMethodID(target, name, signature);
+    if (failed(env, name) || !id) return false;
+    jobject method = env->ToReflectedMethod(target, id, is_static);
+    jobject callback = env->NewObject(callback_class, env->GetMethodID(callback_class, "<init>", "()V"));
+    env->SetIntField(callback, kind_field, kind);
+    jmethodID callback_id = env->GetMethodID(callback_class, "dispatch", "([Ljava/lang/Object;)Ljava/lang/Object;");
+    jobject callback_method = env->ToReflectedMethod(callback_class, callback_id, false);
+    std::lock_guard guard(install_mutex);
+    jobject backup = lsplant::Hook(env, method, callback, callback_method);
+    if (!backup || failed(env, "LSPlant hook")) return false;
+    env->SetObjectField(callback, backup_field, backup);
+    __android_log_print(ANDROID_LOG_INFO, "CTSRedirect", "hook-installed %s.%s%s", class_name, name, signature);
+    return true;
+}
 bool install(JNIEnv* env, jobject loader) {
-    jclass target = load(env, loader, kBinder);
-    if (!target) return false;
-    intent_field = env->GetFieldID(target, "$intent", "Landroid/content/Intent;");
-    if (failed(env, "OEM captured intent")) return false;
+    std::ifstream process_file("/proc/self/cmdline"); std::string process; std::getline(process_file, process, '\0');
+    if (process != "com.android.systemui" && process != "com.android.settings") return false;
     jclass dex_loader = env->FindClass("dalvik/system/InMemoryDexClassLoader");
     jmethodID constructor = env->GetMethodID(dex_loader, "<init>", "(Ljava/nio/ByteBuffer;Ljava/lang/ClassLoader;)V");
     jobject buffer = env->NewDirectByteBuffer(const_cast<unsigned char*>(callback_dex), callback_dex_size);
     jobject bridge_loader = env->NewObject(dex_loader, constructor, buffer, loader);
     if (failed(env, "in-memory DEX loader")) return false;
-    jclass local_callback = load(env, bridge_loader, "dev.cts.NativeCallback");
-    if (!local_callback) return false;
+    jclass local_callback = load(env, bridge_loader, "dev.cts.NativeCallback"); if (!local_callback) return false;
     callback_class = static_cast<jclass>(env->NewGlobalRef(local_callback));
     JNINativeMethod native {const_cast<char*>("dispatch"), const_cast<char*>("([Ljava/lang/Object;)Ljava/lang/Object;"), reinterpret_cast<void*>(dispatch)};
     if (env->RegisterNatives(callback_class, &native, 1) != 0 || failed(env, "register callback")) return false;
     backup_field = env->GetFieldID(callback_class, "backup", "Ljava/lang/reflect/Method;");
     kind_field = env->GetFieldID(callback_class, "kind", "I");
-    jmethodID callback_id = env->GetMethodID(callback_class, "dispatch", "([Ljava/lang/Object;)Ljava/lang/Object;");
-    jobject callback_method = env->ToReflectedMethod(callback_class, callback_id, false);
-    jmethodID callback_ctor = env->GetMethodID(callback_class, "<init>", "()V");
-    if (failed(env, "callback fields")) return false;
-    if (!art.load()) { log(ANDROID_LOG_ERROR, "ART symbol table unavailable"); return false; }
+    if (failed(env, "callback fields") || !art.load()) return false;
     lsplant::InitInfo info {
         .inline_hooker = [](void* target, void* hook) -> void* { void* original = nullptr; return DobbyHook(target, hook, &original) == 0 ? original : nullptr; },
         .inline_unhooker = [](void* target) { return DobbyDestroy(target) == 0; },
@@ -159,21 +135,25 @@ bool install(JNIEnv* env, jobject loader) {
         .art_symbol_prefix_resolver = [](std::string_view name) { return art.prefix(name); }
     };
     if (!lsplant::Init(env, info)) { log(ANDROID_LOG_ERROR, "LSPlant initialization failed"); return false; }
-    std::lock_guard guard(install_mutex);
-    for (int kind = 0; kind < 2; ++kind) {
-        const char* name = kind == 0 ? "start" : "preload";
-        jmethodID id = env->GetMethodID(target, name, "()V");
-        if (failed(env, name) || !id) return false;
-        jobject method = env->ToReflectedMethod(target, id, false);
-        jobject callback = env->NewObject(callback_class, callback_ctor);
-        env->SetIntField(callback, kind_field, kind);
-        jobject backup = lsplant::Hook(env, method, callback, callback_method);
-        if (!backup || failed(env, "LSPlant hook")) return false;
-        env->SetObjectField(callback, backup_field, backup);
-        // LSPlant owns a strong reference to callback while the hook exists.
-        __android_log_print(ANDROID_LOG_INFO, "CTSRedirect", "hook-installed %s.%s()V", kBinder, name);
+    if (process == "com.android.settings") {
+        if (!hook(env, loader, "com.oplus.settings.feature.navbar.NavBarUtil", "isSupportOcrMate", "(Landroid/content/Context;)Z", true, 1)) return false;
+        jclass type = load(env, loader, "com.oplus.settings.feature.navbar.NavBarUtil");
+        jmethodID caller = env->GetStaticMethodID(type, "isSupportOcr", "(Landroid/content/Context;)Z");
+        if (!failed(env, "Settings caller")) (void)lsplant::Deoptimize(env, env->ToReflectedMethod(type, caller, true));
+    } else {
+        constexpr char compat[] = "com.oplus.systemui.navigationbar.utils.OcrScreenCompatVersion";
+        if (!hook(env, loader, compat, "getOcrScreenMetaDataEnable", "(Landroid/content/Context;)Z", true, 1)) return false;
+        jclass version = load(env, loader, compat);
+        for (const char* field : {"isMetaDataSupport", "isLastMetaDataSupport"}) {
+            jfieldID id = env->GetStaticFieldID(version, field, "Z");
+            if (failed(env, field)) return false;
+            env->SetStaticBooleanField(version, id, JNI_TRUE);
+        }
+        if (!hook(env, loader, kHandler, "onPreLongPress", "()V", false, 2) ||
+            !hook(env, loader, kHandler, "handleLongPressAction", "()V", false, 4) ||
+            !hook(env, loader, kHandler, "onLongPressed", "()V", false, 3)) return false;
     }
-    log(ANDROID_LOG_INFO, "hook-ready: runtime only; no APK modifications");
+    __android_log_print(ANDROID_LOG_INFO, "CTSRedirect", "hook-ready %s: no Breeno dependency; APK unchanged", process.c_str());
     return true;
 }
 void* worker(void*) {
@@ -185,16 +165,11 @@ void* worker(void*) {
         if (loader) { if (!install(env, loader)) log(ANDROID_LOG_ERROR, "hook-install failed"); break; }
         std::this_thread::sleep_for(std::chrono::milliseconds(250));
     }
-    env->PopLocalFrame(nullptr);
-    vm->DetachCurrentThread();
-    return nullptr;
+    env->PopLocalFrame(nullptr); vm->DetachCurrentThread(); return nullptr;
 }
 }
-
 extern "C" JNIEXPORT jint JNI_OnLoad(JavaVM* java_vm, void*) {
-    vm = java_vm;
-    pthread_t thread;
+    vm = java_vm; pthread_t thread;
     if (pthread_create(&thread, nullptr, worker, nullptr) != 0) return JNI_ERR;
-    pthread_detach(thread);
-    return JNI_VERSION_1_6;
+    pthread_detach(thread); return JNI_VERSION_1_6;
 }

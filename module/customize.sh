@@ -4,8 +4,6 @@
 [ "$API" -eq 36 ] || abort 'This build targets Android 16 / API 36 only.'
 [ "$(getprop ro.build.display.id)" = 'PHY110_16.0.10.500(CN01)' ] || \
     abort 'Unverified firmware: recheck the native hook and Binder ABI before installing.'
-pm path com.coloros.colordirectservice | grep -q '^package:' || \
-    abort 'The original com.coloros.colordirectservice package must be installed.'
 pm path com.google.android.googlequicksearchbox | grep -q '^package:' || \
     abort 'Install the Google app before installing this module.'
 [ "$KSU" = true ] || abort 'This package is configured for KernelSU / KernelSU Next.'
@@ -22,4 +20,5 @@ mkdir -p "$MODPATH/state"
 set_perm "$MODPATH/state" 0 0 0700
 ui_print 'Native runtime hook installed. Reboot to load its enforcing policy.'
 ui_print 'SystemUI and launcher APKs are not modified.'
+ui_print 'Breeno Touch is not required; Settings and SystemUI are hooked in memory.'
 ui_print 'KernelSU Next 1.0.5 uses the explicit cts.rc launcher, not PID 1 RC import.'

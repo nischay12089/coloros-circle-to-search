@@ -20,8 +20,8 @@ chcon u:object_r:cts_redirect_file:s0 "$MODDIR/state" || exit 1
 TARGET_UID=
 COUNT=0
 while [ "$COUNT" -lt 60 ]; do
-    TARGET_UID=$(cmd package list packages -U com.coloros.colordirectservice 2>/dev/null |
-        sed -n 's/^package:com\.coloros\.colordirectservice uid:\([0-9][0-9]*\)$/\1/p')
+    TARGET_UID=$(cmd package list packages -U com.android.systemui 2>/dev/null |
+        sed -n 's/^package:com\.android\.systemui uid:\([0-9][0-9]*\)$/\1/p')
     case "$TARGET_UID" in
         ''|*[!0-9]*) ;;
         *) break ;;
@@ -34,6 +34,11 @@ printf '%s\n' "$TARGET_UID" > "$MODDIR/state/target-uid"
 chown 0:0 "$MODDIR/state/target-uid"
 chmod 0600 "$MODDIR/state/target-uid"
 chcon u:object_r:cts_redirect_file:s0 "$MODDIR/state/target-uid" || exit 1
+
+printf '1000\n' > "$MODDIR/state/settings-uid"
+chown 0:0 "$MODDIR/state/settings-uid"
+chmod 0600 "$MODDIR/state/settings-uid"
+chcon u:object_r:cts_redirect_file:s0 "$MODDIR/state/settings-uid" || exit 1
 
 # Bound disk usage across boots. The daemon performs at most two injections per
 # process lifetime and otherwise stays quiet while polling.

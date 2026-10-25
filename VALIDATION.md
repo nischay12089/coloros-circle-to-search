@@ -1,4 +1,29 @@
-# Validation — v0.2.0
+# Validation
+
+## v0.3.1 late-injection listener repair
+
+Verified on 26 October 2026 on the connected PHY110 running the user's repacked
+ROM, with Breeno absent, no KernelSU module installed and SELinux Enforcing.
+The standalone PID 1 service was already running in `cts_redirect` and the
+original hooks were loaded, but a JNI diagnostic reported metadata=true,
+isEnableOcrScreen=true and GestureHomeHandleEventController.hasListeners=false.
+OtherBusinessManager had selected its fallback before late injection. Merely
+writing both metadata cache flags did not notify it to replace that selection.
+
+The new C++ callback posts to the Android main looper and invokes the existing
+OEM metadata-change receiver after installing all hooks. That path releases the
+previous business, creates the OCR business, and registers its gesture listener.
+Logcat confirmed listener registration. A bottom-bar hold dispatched the Google
+request and a screenshot confirmed the actual Circle to Search selection UI.
+With the navigation toggle disabled, a hold did not open Google. Re-enabling it
+and restarting SystemUI let the standalone daemon inject the updated library
+and recover the listener automatically; another hold opened Google again.
+The actual System navigation page also retained its enabled touch-and-hold
+option without Breeno installed; its stock label still mentions Breeno Touch.
+
+The updated library was tested through a temporary bind mount on the existing
+ROM, without flashing an image. The mount ends on reboot; a repacked 0.3.1 image
+still needs its own full reboot validation. No APK was patched.
 
 ## v0.3.0 startup repair and standalone ROM preparation
 
@@ -12,7 +37,7 @@ disappearing-option startup failure. The JNI hooks themselves are unchanged.
 
 The separate [standalone ROM structure](rom/README.md) and its policy/patcher
 validation are documented in [rom/VALIDATION.md](rom/VALIDATION.md). No ROM image
-has been flashed or boot-tested.
+was flashed by this agent during that earlier validation.
 
 ## Earlier app-free hook validation
 

@@ -22,6 +22,8 @@ std::mutex install_mutex;
 jclass callback_class = nullptr;
 jfieldID backup_field = nullptr, kind_field = nullptr;
 ArtSymbols art;
+jobject system_loader = nullptr;
+void refresh_business(JNIEnv* env);
 constexpr char kHandler[] = "com.oplus.systemui.navigationbar.ocrscreen.OplusOcrScreenServiceHandler";
 void log(int level, const char* text) { __android_log_write(level, "CTSRedirect", text); }
 bool failed(JNIEnv* env, const char* operation) {
@@ -66,6 +68,10 @@ jobject dispatch(JNIEnv* env, jobject callback, jobjectArray args) {
     if (env->PushLocalFrame(32) != JNI_OK) return nullptr;
     jobject backup; jint kind;
     { std::lock_guard guard(install_mutex); backup = env->GetObjectField(callback, backup_field); kind = env->GetIntField(callback, kind_field); }
+    if (kind == 5) {
+        refresh_business(env);
+        env->PopLocalFrame(nullptr); return nullptr;
+    }
     if (kind == 1) {
         // Metadata availability only: keep all other Settings region/taskbar gates.
         jclass boolean_class = env->FindClass("java/lang/Boolean");
@@ -96,6 +102,56 @@ jclass load(JNIEnv* env, jobject loader, const char* name) {
     jmethodID method = env->GetMethodID(type, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;");
     auto result = static_cast<jclass>(env->CallObjectMethod(loader, method, env->NewStringUTF(name)));
     return failed(env, name) ? nullptr : result;
+}
+void refresh_business(JNIEnv* env) {
+    // Injection happens after SystemUI startup. Its manager may have selected the
+    // non-OCR business before the availability hook existed. Use the OEM package
+    // change path on the main looper to release that business and register OCR.
+    constexpr char compat[] = "com.oplus.systemui.navigationbar.utils.OcrScreenCompatVersion";
+    jclass version = load(env, system_loader, compat);
+    jclass receiver = load(env, system_loader, "com.oplus.systemui.navigationbar.utils.OcrScreenCompatVersion$appChangeReceiver$1");
+    if (!version || !receiver) return;
+    jfieldID last = env->GetStaticFieldID(version, "isLastMetaDataSupport", "Z");
+    jmethodID ctor = env->GetMethodID(receiver, "<init>", "()V");
+    jmethodID receive = env->GetMethodID(receiver, "onReceive", "(Landroid/content/Context;Landroid/content/Intent;)V");
+    jclass thread = env->FindClass("android/app/ActivityThread");
+    jmethodID current = env->GetStaticMethodID(thread, "currentApplication", "()Landroid/app/Application;");
+    jclass intent = env->FindClass("android/content/Intent");
+    jmethodID intent_ctor = env->GetMethodID(intent, "<init>", "()V");
+    if (failed(env, "business refresh lookup")) return;
+    jobject app = env->CallStaticObjectMethod(thread, current);
+    jobject event = env->NewObject(intent, intent_ctor);
+    jobject target = env->NewObject(receiver, ctor);
+    if (failed(env, "business refresh arguments") || !app || !target || !event) return;
+    env->SetStaticBooleanField(version, last, JNI_FALSE);
+    env->CallVoidMethod(target, receive, app, event);
+    if (failed(env, "business refresh")) return;
+    jclass controller = load(env, system_loader, "com.oplus.systemui.navigationbar.gesture.otherbusiness.GestureHomeHandleEventController");
+    if (!controller) return;
+    jfieldID instance_id = env->GetStaticFieldID(controller, "INSTANCE", "Lcom/oplus/systemui/navigationbar/gesture/otherbusiness/GestureHomeHandleEventController;");
+    jmethodID has = env->GetMethodID(controller, "hasListeners", "()Z");
+    if (failed(env, "gesture listener lookup")) return;
+    jobject instance = env->GetStaticObjectField(controller, instance_id);
+    bool ready = env->CallBooleanMethod(instance, has);
+    if (!failed(env, "gesture listener verification"))
+        log(ready ? ANDROID_LOG_INFO : ANDROID_LOG_ERROR,
+            ready ? "business-refreshed: navigation long-press listener registered" : "business-refresh: navigation listener still absent");
+}
+bool post_business_refresh(JNIEnv* env, jobject loader) {
+    system_loader = env->NewGlobalRef(loader);
+    jclass looper = env->FindClass("android/os/Looper");
+    jmethodID main = env->GetStaticMethodID(looper, "getMainLooper", "()Landroid/os/Looper;");
+    jclass handler = env->FindClass("android/os/Handler");
+    jmethodID ctor = env->GetMethodID(handler, "<init>", "(Landroid/os/Looper;)V");
+    jmethodID post = env->GetMethodID(handler, "post", "(Ljava/lang/Runnable;)Z");
+    if (failed(env, "main looper lookup")) return false;
+    jobject main_looper = env->CallStaticObjectMethod(looper, main);
+    jobject queue = env->NewObject(handler, ctor, main_looper);
+    jobject task = env->NewObject(callback_class, env->GetMethodID(callback_class, "<init>", "()V"));
+    if (failed(env, "main looper task")) return false;
+    env->SetIntField(task, kind_field, 5);
+    bool posted = env->CallBooleanMethod(queue, post, task);
+    return !failed(env, "post business refresh") && posted;
 }
 bool hook(JNIEnv* env, jobject loader, const char* class_name, const char* name, const char* signature, bool is_static, int kind) {
     jclass target = load(env, loader, class_name); if (!target) return false;
@@ -152,6 +208,7 @@ bool install(JNIEnv* env, jobject loader) {
         if (!hook(env, loader, kHandler, "onPreLongPress", "()V", false, 2) ||
             !hook(env, loader, kHandler, "handleLongPressAction", "()V", false, 4) ||
             !hook(env, loader, kHandler, "onLongPressed", "()V", false, 3)) return false;
+        if (!post_business_refresh(env, loader)) return false;
     }
     __android_log_print(ANDROID_LOG_INFO, "CTSRedirect", "hook-ready %s: no Breeno dependency; APK unchanged", process.c_str());
     return true;

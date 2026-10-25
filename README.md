@@ -1,10 +1,12 @@
 # ColorOS Circle to Search — module or standalone ROM
 
 For firmware repacking without a module, use the built [rom/system structure](rom/README.md)
-and `tools/package-rom.ps1`. Version 0.3.0 adds a dedicated ROM daemon, real PID 1
+and `tools/package-rom.ps1`. Version 0.3.0 added a dedicated ROM daemon, real PID 1
 RC, file labels and an offline split-policy patcher. It needs no module loader,
-`su`, or `/data/adb` paths. The ROM variant compiles and its policy validates;
-it has not been flashed or boot-tested as a repacked image.
+`su`, or `/data/adb` paths. Version 0.3.1 repairs late injection: after installing
+the hooks it refreshes ColorOS's selected gesture business on the main looper.
+Without this refresh, booting without Breeno could leave no long-press listener
+even though metadata support and the navigation toggle were enabled.
 
 The module bootstrap also fixes a later disappearing-toggle regression: it
 resets persisted dynamic SELinux labels to a stock label before setting the
@@ -40,6 +42,9 @@ Binder send alone does not prove that the overlay appeared.
 - SystemUI's corresponding metadata getter and cached support flags are enabled
   in memory. Its existing gesture recognition still respects the navigation
   toggle, cancellation and haptics.
+- After hook installation, the OEM metadata-change receiver rebuilds the
+  previously selected gesture business on the main looper. This releases the
+  fallback handler and registers the OCR listener when injection occurs late.
 - `OplusOcrScreenServiceHandler.onPreLongPress()` no longer binds Breeno.
   `onLongPressed()` retains the original haptics/flags, then requests Google.
   The OEM `handleLongPressAction()` service path is suppressed.
@@ -66,7 +71,7 @@ pwsh -File tools/build.ps1 -SdkRoot C:\path\to\Android\Sdk `
 pwsh -File tools/package.ps1
 ```
 
-Install `dist/coloros-cts-redirect-0.3.0.zip` in KernelSU and reboot. Enable the
+Install `dist/coloros-cts-redirect-0.3.1.zip` in KernelSU and reboot. Enable the
 existing “Touch and hold the gesture guide bar” toggle under System navigation,
 then hold the bottom gesture bar. Reopen the navigation page if it was already
 open before runtime attachment.

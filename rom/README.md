@@ -81,7 +81,8 @@ pm path com.coloros.colordirectservice
 ```
 
 Expect `running`, `u:r:cts_redirect:s0`, Enforcing, and both hook readiness
-messages. Open System navigation: the existing toggle remains available without
+messages and `business-refreshed: navigation long-press listener registered`.
+Open System navigation: the existing toggle remains available without
 Breeno and launches Google Circle to Search. Its stock label may mention Breeno.
 
 ## Validation and limits
@@ -89,8 +90,12 @@ Breeno and launches Google Circle to Search. Its stock label may mention Breeno.
 The ROM-specific native target compiles successfully and its split policy was
 compiled with the connected device's matching policy inputs. Its compiled policy
 contains the required process, Binder, package-list and state-file permissions.
-This standalone ROM structure has **not been flashed or boot-tested**. The
-underlying app-free hooks were device-tested using the module deployment.
+The user's repacked ROM boots and starts the standalone init service. Version
+0.3.1 fixes a missing listener after late injection, verified on that ROM with
+SELinux Enforcing by temporarily mounting the updated library and restarting
+SystemUI. The actual Google selection overlay was visible. The updated library
+must be included in the repacked image for persistence; a full reboot of a
+repacked 0.3.1 image has not yet been tested.
 
 The disappearing-option regression in that older deployment was traced to a
 saved custom xattr being interpreted as `unlabeled` before dynamic policy types

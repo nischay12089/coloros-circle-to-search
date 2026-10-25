@@ -1,0 +1,12 @@
+# Real Android init variant. Provision through a verified boot-time RC injection
+# mechanism; copying this into an ordinary mounted module does not register it.
+service cts_redirect /data/adb/modules/coloros_cts_redirect/bin/cts-daemon --module-dir /data/adb/modules/coloros_cts_redirect
+    class late_start
+    user root
+    group root
+    seclabel u:r:cts_redirect:s0
+    disabled
+
+# service.sh prepares state/target-uid and labels before requesting this property.
+on property:sys.cts_redirect.ready=1
+    start cts_redirect

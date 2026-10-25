@@ -1,0 +1,12 @@
+work/
+_deps/
+build/
+dist/
+module/bin/
+module/lib/
+module/licenses/
+module/state/
+*.apk
+*.dex
+*.zip
+local.properties

@@ -1,0 +1,15 @@
+{
+  "ndk": "29.0.14206865",
+  "cmake_minimum": "3.28",
+  "abi": "arm64-v8a",
+  "dependencies": [
+    { "name": "LSPlant", "url": "https://github.com/LSPosed/LSPlant.git", "commit": "d8b5d1dbb664abc606644036822e4bb64547edf6", "submodules": ["lsplant/src/main/jni/external/dex_builder"], "license": "LGPL-3.0-or-later" },
+    { "name": "Dobby", "url": "https://repo.maven.apache.org/maven2/io/github/vvb2060/ndk/dobby/1.2/dobby-1.2.aar", "sha256": "251f48ae21686d7f69276c50644ca345f450e45110057437f7d76bb14cddf3a1", "source": "https://github.com/vvb2060/dobby-android/tree/84fb8e293cf9bcf46a8fd3fa394561c7b8c244b5", "upstream_source_commit": "edb2af1216313cf6c0d6771be2b279c1db573faf", "license": "Apache-2.0" },
+    { "name": "AndKittyInjector", "url": "https://github.com/MJx0/AndKittyInjector.git", "commit": "9ece8bc0f05344ab23e882a38728ab91f70bfed0", "submodules": ["KittyMemoryEx"], "license": "MIT" }
+  ],
+  "transitive_source_pins": {
+    "DexBuilder": "ac7fb2230954ee311808bad469b0db501f31bfb8",
+    "parallel-hashmap": "0cd57d29a959256ed66b2afdd1009928fc625d09",
+    "KittyMemoryEx": "be4cdc9a79e3e1b93357e8d30608e84a3518f5d3"
+  }
+}

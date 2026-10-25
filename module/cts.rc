@@ -1,0 +1,8 @@
+# Consumed by cts-launcher on KernelSU Next 1.0.5. This is a restricted
+# Android-style service contract, not an automatically imported PID 1 rc.
+service cts_redirect /data/adb/modules/coloros_cts_redirect/bin/cts-daemon --module-dir /data/adb/modules/coloros_cts_redirect
+    user root
+    group root
+    seclabel u:r:cts_redirect:s0
+    disabled
+    oneshot

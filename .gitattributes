@@ -1,0 +1,9 @@
+* text=auto eol=lf
+*.sh text eol=lf
+*.rc text eol=lf
+*.rule text eol=lf
+*.prop text eol=lf
+*.cpp text eol=lf
+*.hpp text eol=lf
+*.java text eol=lf
+*.ps1 text eol=lf

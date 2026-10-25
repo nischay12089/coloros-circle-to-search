@@ -1,0 +1,16 @@
+# Real Android init service. No module loader, su command or boot script.
+on post-fs-data
+    mkdir /data/misc/cts_redirect 0700 root root
+    restorecon_recursive /data/misc/cts_redirect
+
+service cts_redirect /system/bin/cts-daemon
+    class late_start
+    user root
+    group root
+    capabilities SYS_PTRACE DAC_OVERRIDE DAC_READ_SEARCH
+    seclabel u:r:cts_redirect:s0
+    disabled
+    restart_period 5
+
+on property:sys.boot_completed=1
+    start cts_redirect

@@ -88,7 +88,7 @@ $NativeBuild = Join-Path $BuildRoot 'native'
 $InjectorBuild = Join-Path $BuildRoot 'injector'
 $Common = @('-G', 'Ninja', "-DCMAKE_MAKE_PROGRAM=$($Ninja.Replace('\','/'))", "-DCMAKE_TOOLCHAIN_FILE=$($NdkRoot.Replace('\','/'))/build/cmake/android.toolchain.cmake", '-DANDROID_ABI=arm64-v8a', '-DANDROID_PLATFORM=android-29', '-DANDROID_STL=c++_static', '-DCMAKE_BUILD_TYPE=Release')
 Run $Cmake (@('-S', $RepoRoot, '-B', $NativeBuild) + $Common + @("-DLSPLANT_SOURCE_DIR=$($LsplantRoot.Replace('\','/'))", "-DDOBBY_PREFAB_DIR=$($DobbyExtract.Replace('\','/'))/prefab/modules/dobby", "-DCALLBACK_INCLUDE_DIR=$($Generated.Replace('\','/'))"))
-Run $Cmake @('--build', $NativeBuild, '--target', 'cts_hook', 'cts-daemon', 'cts-launcher', 'cts-binder-probe', '--parallel', "$Jobs")
+Run $Cmake @('--build', $NativeBuild, '--target', 'cts_hook', 'cts-daemon', 'cts-rom-daemon', 'cts-launcher', 'cts-binder-probe', '--parallel', "$Jobs")
 Run $Cmake (@('-S', $InjectorRoot, '-B', $InjectorBuild) + $Common)
 Run $Cmake @('--build', $InjectorBuild, '--target', 'AndKittyInjector', '--parallel', "$Jobs")
 $Module = Join-Path $RepoRoot 'module'
@@ -102,4 +102,13 @@ foreach ($Binary in @(Get-ChildItem (Join-Path $Module 'bin'), (Join-Path $Modul
 }
 Copy-Item (Join-Path $RepoRoot 'third_party\licenses\*') (Join-Path $Module 'licenses') -Force
 Copy-Item (Join-Path $RepoRoot 'THIRD_PARTY_NOTICES.md') (Join-Path $Module 'licenses\THIRD_PARTY_NOTICES.md') -Force
+$RomSystem = Join-Path $RepoRoot 'rom\system'
+New-Item -ItemType Directory (Join-Path $RomSystem 'bin'), (Join-Path $RomSystem 'lib64'), (Join-Path $RomSystem 'etc\cts_redirect\licenses') -Force | Out-Null
+Copy-Item (Join-Path $NativeBuild 'cts-rom-daemon') (Join-Path $RomSystem 'bin\cts-daemon') -Force
+Copy-Item (Join-Path $Module 'bin\AndKittyInjector') (Join-Path $RomSystem 'bin\cts-injector') -Force
+Copy-Item (Join-Path $Module 'lib\libcts_hook.so') (Join-Path $RomSystem 'lib64\libcts_hook.so') -Force
+Run $Strip @('--strip-unneeded', (Join-Path $RomSystem 'bin\cts-daemon'))
+Copy-Item (Join-Path $RepoRoot 'third_party\licenses\*') (Join-Path $RomSystem 'etc\cts_redirect\licenses') -Force
+Copy-Item (Join-Path $RepoRoot 'THIRD_PARTY_NOTICES.md') (Join-Path $RomSystem 'etc\cts_redirect\licenses\THIRD_PARTY_NOTICES.md') -Force
 Write-Host "Built and staged module at $Module. Nothing was installed on a device."
+Write-Host "Standalone ROM structure staged at $RomSystem. Apply rom/tools/patch_policy.py before repacking."

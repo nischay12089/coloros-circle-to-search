@@ -1,4 +1,14 @@
-# ColorOS Circle to Search — without Breeno Touch
+# ColorOS Circle to Search — module or standalone ROM
+
+For firmware repacking without a module, use the built [rom/system structure](rom/README.md)
+and `tools/package-rom.ps1`. Version 0.3.0 adds a dedicated ROM daemon, real PID 1
+RC, file labels and an offline split-policy patcher. It needs no module loader,
+`su`, or `/data/adb` paths. The ROM variant compiles and its policy validates;
+it has not been flashed or boot-tested as a repacked image.
+
+The module bootstrap also fixes a later disappearing-toggle regression: it
+resets persisted dynamic SELinux labels to a stock label before setting the
+current custom labels, preventing an `unlabeled` entrypoint on subsequent boots.
 
 Version 0.2.0 preserves the system-navigation long-press option with
 `com.coloros.colordirectservice` **uninstalled**, and routes the gesture to
@@ -56,7 +66,7 @@ pwsh -File tools/build.ps1 -SdkRoot C:\path\to\Android\Sdk `
 pwsh -File tools/package.ps1
 ```
 
-Install `dist/coloros-cts-redirect-0.2.0.zip` in KernelSU and reboot. Enable the
+Install `dist/coloros-cts-redirect-0.3.0.zip` in KernelSU and reboot. Enable the
 existing “Touch and hold the gesture guide bar” toggle under System navigation,
 then hold the bottom gesture bar. Reopen the navigation page if it was already
 open before runtime attachment.

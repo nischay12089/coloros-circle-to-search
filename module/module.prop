@@ -1,6 +1,6 @@
 id=coloros_cts_redirect
 name=ColorOS Circle to Search Runtime Redirect
-version=0.2.0
-versionCode=2
+version=0.3.0
+versionCode=3
 author=nischay12089
 description=Preserves the navigation toggle without Breeno Touch and launches Google Circle to Search through native runtime hooks. No APK patches.

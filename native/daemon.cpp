@@ -27,7 +27,11 @@ int start_server(uid_t targetUid);
 void serve_once(int listener);
 
 namespace {
+#ifdef CTS_ROM_BUILD
+constexpr char kModule[] = "/system";
+#else
 constexpr char kModule[] = "/data/adb/modules/coloros_cts_redirect";
+#endif
 constexpr char kPackage[] = "com.android.systemui";
 constexpr char kSettings[] = "com.android.settings";
 constexpr char kContext[] = "u:r:cts_redirect:s0";
@@ -85,12 +89,17 @@ bool mapped(pid_t pid) {
            maps.find("/libcts_hook.so") != std::string::npos;
 }
 void status(const std::string& base, pid_t pid, const std::string& state) {
-    std::ofstream output(base + "/state/last-injection", std::ios::trunc);
+    std::ofstream output(base + "/last-injection", std::ios::trunc);
     output << "pid=" << pid << "\nstate=" << state << "\n";
 }
 int inject(const std::string& base, pid_t pid, uid_t uid, const std::string& package, const std::string& birth) {
+#ifdef CTS_ROM_BUILD
+    const std::string injector = base + "/bin/cts-injector";
+    const std::string library = base + "/lib64/libcts_hook.so";
+#else
     const std::string injector = base + "/bin/AndKittyInjector";
     const std::string library = base + "/lib/libcts_hook.so";
+#endif
     if (!trusted(injector) || !trusted(library) || !isTarget(pid, uid, package, birth)) return 2;
     const pid_t child = fork();
     if (child < 0) return 2;
@@ -126,20 +135,27 @@ struct Attempt {
 
 int main(int argc, char** argv) {
     const std::string base(kModule);
+#ifdef CTS_ROM_BUILD
+    const std::string state("/data/misc/cts_redirect");
+    const bool once = argc == 2 && std::string(argv[1]) == "--once";
+    if (argc != 1 && !once) { log("invalid ROM daemon arguments"); return 2; }
+#else
+    const std::string state = base + "/state";
     bool once = false;
     if ((argc != 3 && argc != 4) || std::string(argv[1]) != "--module-dir" || argv[2] != base ||
         (argc == 4 && !(once = std::string(argv[3]) == "--once"))) {
         log("invalid arguments"); return 2;
     }
+#endif
     std::string context = read("/proc/self/attr/current", 128);
     while (!context.empty() && (context.back() == '\0' || context.back() == '\n')) context.pop_back();
     if (geteuid() != 0 || context != kContext) {
         log("refusing startup outside root/custom domain; context=" + context); return 2;
     }
-    for (const std::string& directory : {base, base + "/bin", base + "/lib", base + "/state"}) {
+    for (const std::string& directory : {base, base + "/bin", state}) {
         if (!trusted(directory, true)) { log("untrusted directory: " + directory); return 2; }
     }
-    const int logfd = open((base + "/state/daemon.log").c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC | O_NOFOLLOW, 0600);
+    const int logfd = open((state + "/daemon.log").c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC | O_NOFOLLOW, 0600);
     struct stat logstat {};
     if (logfd < 0 || fstat(logfd, &logstat) != 0 || logstat.st_uid != 0 ||
         !S_ISREG(logstat.st_mode) || (logstat.st_mode & 0022) != 0) {
@@ -147,18 +163,36 @@ int main(int argc, char** argv) {
     }
     if (dup2(logfd, STDOUT_FILENO) < 0 || dup2(logfd, STDERR_FILENO) < 0) return 2;
     close(logfd);
-    if (!trusted(base + "/state/target-uid")) { log("missing trusted target-uid"); return 2; }
-    const std::string uidText = read(base + "/state/target-uid", 32);
+#ifdef CTS_ROM_BUILD
+    auto packageUid = [](const std::string& package) -> uid_t {
+        std::ifstream packages("/data/system/packages.list");
+        std::string line;
+        while (std::getline(packages, line)) {
+            std::istringstream fields(line);
+            std::string name; uid_t uid;
+            if ((fields >> name >> uid) && name == package) return uid;
+        }
+        return 0;
+    };
+    const std::string uidText = std::to_string(packageUid(kPackage));
+#else
+    if (!trusted(state + "/target-uid")) { log("missing trusted target-uid"); return 2; }
+    const std::string uidText = read(state + "/target-uid", 32);
+#endif
     char* end = nullptr;
     const unsigned long parsedUid = std::strtoul(uidText.c_str(), &end, 10);
     if (parsedUid < 10000 || parsedUid > 19999 || (end && *end != '\0' && *end != '\n')) {
         log("invalid primary-user target UID"); return 2;
     }
     const uid_t targetUid = static_cast<uid_t>(parsedUid);
-    if (!trusted(base + "/state/settings-uid")) { log("missing trusted settings UID"); return 2; }
-    const auto settingsUid = static_cast<uid_t>(std::strtoul(read(base + "/state/settings-uid", 32).c_str(), nullptr, 10));
+#ifdef CTS_ROM_BUILD
+    const auto settingsUid = packageUid(kSettings);
+#else
+    if (!trusted(state + "/settings-uid")) { log("missing trusted settings UID"); return 2; }
+    const auto settingsUid = static_cast<uid_t>(std::strtoul(read(state + "/settings-uid", 32).c_str(), nullptr, 10));
+#endif
     if (settingsUid != 1000) { log("unverified Settings UID"); return 2; }
-    const int lock = open((base + "/state/daemon.lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+    const int lock = open((state + "/daemon.lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (lock < 0 || flock(lock, LOCK_EX | LOCK_NB) != 0) { log("another daemon is running or lock denied"); return 2; }
     ftruncate(lock, 0);
     const std::string pidText = std::to_string(getpid()) + "\n";
@@ -215,9 +249,9 @@ int main(int argc, char** argv) {
             const bool loaded = result == 0 && isTarget(pid, uid, package, birth) && mapped(pid);
             attempt.done = loaded;
             attempt.next = std::chrono::steady_clock::now() + std::chrono::seconds(15);
-            const std::string state = loaded ? "library-loaded" : "failed-exit-" + std::to_string(result);
-            log(state + " pid=" + name + "; Java hook readiness is reported by CTSRedirect logcat");
-            status(base, pid, state);
+            const std::string injectionState = loaded ? "library-loaded" : "failed-exit-" + std::to_string(result);
+            log(injectionState + " pid=" + name + "; Java hook readiness is reported by CTSRedirect logcat");
+            status(state, pid, injectionState);
         }
       }
         for (auto it = attempts.begin(); it != attempts.end();) {

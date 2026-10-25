@@ -1,0 +1,5 @@
+system/bin/cts-daemon 0 0 0755
+system/bin/cts-injector 0 0 0755
+system/lib64/libcts_hook.so 0 0 0644
+system/etc/init/cts_redirect.rc 0 0 0644
+system/etc/selinux/cts_redirect.cil 0 0 0644

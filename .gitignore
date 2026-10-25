@@ -6,7 +6,12 @@ module/bin/
 module/lib/
 module/licenses/
 module/state/
+rom/system/bin/
+rom/system/lib64/
+rom/system/etc/cts_redirect/licenses/
 *.apk
 *.dex
 *.zip
 local.properties
+__pycache__/
+*.pyc

@@ -1,5 +1,21 @@
 # Validation — v0.2.0
 
+## v0.3.0 startup repair and standalone ROM preparation
+
+A subsequent module boot exposed a persisted-label failure: the daemon entrypoint
+was `unlabeled` even though its raw xattr named `cts_redirect_exec`. The bootstrap
+now forces a stock label before assigning custom labels, including existing
+state files. After installing 0.3.0 and rebooting with those persisted files,
+the daemon started automatically in its enforcing custom domain, injected both
+targets and dispatched Google contextual search. This repairs the reported
+disappearing-option startup failure. The JNI hooks themselves are unchanged.
+
+The separate [standalone ROM structure](rom/README.md) and its policy/patcher
+validation are documented in [rom/VALIDATION.md](rom/VALIDATION.md). No ROM image
+has been flashed or boot-tested.
+
+## Earlier app-free hook validation
+
 Verified on 25 October 2026, OPPO PHY110_16.0.10.500(CN01), Android 16 API36,
 KernelSU Next 1.0.5, with SELinux Enforcing.
 

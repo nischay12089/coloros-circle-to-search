@@ -1,0 +1,4 @@
+/system/bin/cts-daemon             u:object_r:cts_redirect_exec:s0
+/system/bin/cts-injector           u:object_r:cts_redirect_exec:s0
+/system/lib64/libcts_hook\.so      u:object_r:cts_redirect_lib_file:s0
+/data/misc/cts_redirect(/.*)?       u:object_r:cts_redirect_file:s0

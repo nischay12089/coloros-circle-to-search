@@ -7,3 +7,6 @@
 *.hpp text eol=lf
 *.java text eol=lf
 *.ps1 text eol=lf
+*.py text eol=lf
+*.cil text eol=lf
+*.append text eol=lf

@@ -4,6 +4,10 @@ MODDIR=${0%/*}
 [ -f "$MODDIR/disable" ] && exit 0
 [ -f "$MODDIR/remove" ] && exit 0
 umask 077
+# Persisted dynamic type names can be cached as unlabeled before KernelSU adds
+# their types on a later boot. Force a known stock SID before the custom labels;
+# setting the same raw xattr again may otherwise leave that stale SID in place.
+chcon -R u:object_r:adb_data_file:s0 "$MODDIR" || exit 1
 # KernelSU loads sepolicy.rule before module boot scripts. Labels are reapplied
 # here after any restorecon and before selecting the custom execution domain.
 chcon u:object_r:cts_redirect_file:s0 "$MODDIR" "$MODDIR/bin" "$MODDIR/lib" \
@@ -13,7 +17,7 @@ chcon u:object_r:cts_redirect_exec:s0 "$MODDIR/bin/cts-launcher" \
 mkdir -p "$MODDIR/state" || exit 1
 chmod 0700 "$MODDIR/state"
 chown 0:0 "$MODDIR/state"
-chcon u:object_r:cts_redirect_file:s0 "$MODDIR/state" || exit 1
+chcon -R u:object_r:cts_redirect_file:s0 "$MODDIR/state" || exit 1
 
 # A primary-user UID filter prevents the watcher from inspecting unrelated
 # process cmdlines. Resolve the exact package, never a substring match.
